@@ -420,7 +420,7 @@ en:{soft:['Tell us about the most unusual place you have been to.','What is your
 const ACT={ban:'блокировка',unban:'разблокировка',kick:'выгон из комнаты','close-room':'закрытие комнаты',role:'смена роли',coins:'монеты',announce:'объявление',avatar:'удаление фото',pass:'смена пароля',nick:'смена ника','report-done':'жалоба закрыта',pay:'платёж'};
 let lang=(()=>{try{const s=localStorage.getItem('lang');if(s==='ru'||s==='az'||s==='en')return s}catch(e){}const n=(navigator.language||'ru').slice(0,2);return n==='az'?'az':n==='en'?'en':'ru'})();
 const t=(s,...a)=>{let r=(D[lang]&&D[lang][s])||s;a.forEach((v,i)=>{r=r.split('{'+i+'}').join(v)});return r};
-const gn=k=>(GN[k]||[k,k,k])[LANGS.findIndex(l=>l[0]===lang)];
+const gn=k=>(gifts[k]&&gifts[k].t)||((GN[k]||[k,k,k])[LANGS.findIndex(l=>l[0]===lang)]);
 function walk(root){const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;
   while((n=w.nextNode())){const raw=n.__ru!==undefined?n.__ru:n.nodeValue,k=raw.trim();
     if(!k||!(k in D.az))continue;if(n.__ru===undefined)n.__ru=raw;n.nodeValue=raw.replace(k,t(k))}}
@@ -628,7 +628,7 @@ function draw(hit){
 function pick(p){
   if(p.id===me.id)return;sel=p;const b=$('pm');b.classList.remove('hidden');
   b.innerHTML='<div class="row" style="gap:12px;align-items:flex-start">'+avEl(p.id,p.av,p.name,'lg')+'<div style="min-width:0"><b>'+esc(p.name)+'</b>'+(p.gender?' <span style="color:var(--acc)">'+gIcon(p.gender)+'</span>':'')+(p.age?', '+p.age:'')+(p.city?' · '+esc(p.city):'')+(p.about?'<br>'+esc(p.about):'')+'</div></div><div class="row" style="flex-wrap:wrap;margin-top:10px">'+
-    Object.keys(gifts).map(k=>'<button class="sm" data-g="'+k+'">'+esc(gn(k))+' · '+gifts[k].c+'</button>').join('')+'<button class="sm" data-w="1">'+esc(t('✉️ Написать'))+'</button><button class="ghost sm" data-u="1">'+esc(t('👤 Анкета'))+'</button><button class="ghost sm" data-r="1">'+esc(t('Пожаловаться'))+'</button></div>';
+    Object.keys(gifts).map(k=>'<button class="sm" data-g="'+k+'">'+(gifts[k].image?'<img src="'+gifts[k].image+'" style="width:22px;height:22px;object-fit:contain;vertical-align:middle">':'')+esc(gn(k))+' · '+gifts[k].c+'</button>').join('')+'<button class="sm" data-w="1">'+esc(t('✉️ Написать'))+'</button><button class="ghost sm" data-u="1">'+esc(t('👤 Анкета'))+'</button><button class="ghost sm" data-r="1">'+esc(t('Пожаловаться'))+'</button></div>';
 }
 $('pm').onclick=async e=>{const b=e.target.closest('button');if(!b||!sel)return;
   if(b.dataset.w){openChat(sel.id,sel.name);return}
@@ -684,13 +684,13 @@ $('packs').onclick=async e=>{const b=e.target.closest('button[data-p]');if(!b)re
 // ---- панель модератора / администратора ----
 $('adm').onclick=()=>{view('admin');loadAdmin()};$('aback').onclick=goLobby;
 let atab='stats',uqv='';
-const TABS=[['stats','Обзор'],['users','Люди'],['reps','Жалобы'],['rooms','Комнаты'],['log','Журнал',1],['ann','Объявление',1],['pay','Платежи',1]];
+const TABS=[['stats','Обзор'],['users','Люди'],['reps','Жалобы'],['rooms','Комнаты'],['gifts','Подарки',1],['log','Журнал',1],['ann','Объявление',1],['pay','Платежи',1]];
 const parseTerm=s=>{s=(s||'').trim().toLowerCase();if(!s)return 0;const m=s.match(/^(\d+)\s*(мин|м|m|ч|h|д|d)?$/);if(!m)return null;const n=+m[1],u=m[2]||'д';return /^(мин|м|m)$/.test(u)?n:/^(ч|h)$/.test(u)?n*60:n*1440};
 const body=x=>{$('adm-body').innerHTML=x};
 const rl8=r=>esc(t(r));
 function loadAdmin(){
   $('adm-tabs').innerHTML=TABS.filter(x=>!x[2]||me.role==='admin').map(x=>'<button class="sm'+(x[0]===atab?'':' ghost')+'" data-t="'+x[0]+'">'+esc(t(x[1]))+'</button>').join('');
-  const f={stats:tStats,users:tUsers,reps:tReps,rooms:tRooms,log:tLog,ann:tAnn,pay:tPay}[atab];
+  const f={stats:tStats,users:tUsers,reps:tReps,rooms:tRooms,gifts:tGifts,log:tLog,ann:tAnn,pay:tPay}[atab];
   Promise.resolve(f()).catch(e=>toast(e.message));
 }
 async function tStats(){const s=await api('mod/stats');
@@ -712,6 +712,27 @@ async function tLog(){const l=await api('admin/log');
   body(l.length?l.map(x=>'<div class="u"><span><b>'+esc(x.actor||'?')+'</b> · '+esc(t(ACT[x.action]||x.action))+(x.target?' → '+esc(x.target):'')+(x.info?' ('+esc(x.info)+')':'')+'</span><span class="note">'+fd(x.created)+'</span></div>').join(''):'<p class="note">'+esc(t('Журнал пуст'))+'</p>')}
 async function tPay(){const ps=await api('admin/payments');
   body('<p class="note">'+esc(t('Подтвердите платёж только после того, как увидели перевод в приложении M10 (сумма и код в комментарии).'))+'</p>'+(ps.length?ps.map(p=>'<div class="u"><span>#'+p.id+' <b>'+esc(p.user||'?')+'</b> · '+esc(t('{0} 🪙 за {1} ₼',p.coins,p.azn))+'<br><span class="note">'+fd(p.created)+' · '+esc(t(stLabel[p.status]||p.status))+'</span></span><span class="b">'+(p.status==='pending'&&!p.auto?'<button class="sm" data-a="payok" data-id="'+p.id+'">'+esc(t('Подтвердить'))+'</button><button class="sm ghost" data-a="payno" data-id="'+p.id+'">'+esc(t('Отклонить'))+'</button>':'')+'</span></div>').join(''):'<p class="note">'+esc(t('Нет платежей, ожидающих подтверждения'))+'</p>'))}
+
+async function tGifts(){
+  const gs=await api('admin/gifts');
+  body('<b>🎁 Управление подарками</b><p class="note" style="text-align:left">Добавляйте изображения подарков с телефона или компьютера. Цена указывается в жетонах.</p>'+
+    '<div class="card" style="margin:10px 0"><label>Название подарка</label><input id="gift-name" maxlength="60" placeholder="Например, Корона">'+
+    '<label>Цена в жетонах</label><input id="gift-price" type="number" min="1" max="1000000" value="10">'+
+    '<label>Файл изображения (необязательно)</label><input id="gift-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">'+
+    '<p class="note" style="text-align:left">Изображение до 2,5 МБ. Можно добавить подарок и без картинки.</p>'+
+    '<button id="gift-add" style="width:100%">＋ Добавить подарок</button></div>'+
+    (gs.length?gs.map(g=>'<div class="u"><span style="min-width:0">'+(g.image?'<img src="'+g.image+'" style="width:42px;height:42px;object-fit:contain;vertical-align:middle;margin-right:6px">':'🎁 ')+'<b>'+esc(g.t)+'</b><br><small>Цена: '+g.c+' жетонов</small></span><span class="b"><button class="sm ghost" data-a="giftprice" data-id="'+esc(g.id)+'" data-price="'+g.c+'">Цена</button><button class="sm ghost" data-a="giftdel" data-id="'+esc(g.id)+'">Удалить</button></span></div>').join(''):'<p class="note">Подарков пока нет.</p>'));
+  const file=$('gift-file');
+  $('gift-add').onclick=async()=>{
+    const name=$('gift-name').value.trim(),price=Number($('gift-price').value),f=file.files[0];
+    if(!name||!Number.isInteger(price)||price<1){toast('Введите название и цену от 1 жетона');return}
+    if(f&&f.size>2.5*1024*1024){toast('Файл больше 2,5 МБ');return}
+    let image='';
+    if(f) image=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(f)});
+    try{await api('admin/gifts',{name,price,image});toast('Подарок добавлен');tGifts()}catch(e){toast(e.message)}
+  };
+}
+
 function tAnn(){body('<b>'+esc(t('Объявление всем, кто сейчас на сайте'))+'</b><textarea id="ann-t" rows="3" maxlength="200" style="margin:10px 0"></textarea><button data-a="ann" style="width:100%">'+esc(t('Отправить'))+'</button>')}
 $('v-admin').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.t){atab=b.dataset.t;return loadAdmin()}
@@ -733,6 +754,8 @@ $('v-admin').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
     if(a==='kick')await api('mod/kick',{id});
     if(a==='close'){if(!confirm(t('Закрыть комнату и выгнать всех игроков?')))return;await api('mod/close-room',{code:b.dataset.c})}
     if(a==='ann'){const x=$('ann-t').value.trim();if(!x)return;await api('admin/announce',{text:x});$('ann-t').value='';toast(t('Отправлено всем'))}
+    if(a==='giftprice'){const price=Number(prompt('Новая цена в жетонах',b.dataset.price));if(!Number.isInteger(price)||price<1)return;await api('admin/gifts/update',{id:b.dataset.id,price});toast('Цена обновлена')}
+    if(a==='giftdel'){if(!confirm('Удалить этот подарок?'))return;await fetch('/api/admin/gifts/'+encodeURIComponent(b.dataset.id),{method:'DELETE'}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Ошибка')});toast('Подарок удалён')}
   }catch(x){toast(x.message)}
   loadAdmin()};
 apply();authMode(false);boot();
