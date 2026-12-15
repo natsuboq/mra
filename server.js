@@ -37,7 +37,12 @@ setInterval(() => db.prepare("UPDATE users SET banned=0, ban_until=0, ban_reason
 const left = ms => { const m = Math.ceil(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d ? d + ' дн. ' + h + ' ч.' : h ? h + ' ч. ' + (m % 60) + ' мин.' : m + ' мин.'; };
 const logAct = (actor, action, target, info = '') =>
   db.prepare('INSERT INTO modlog(actor_id,action,target_id,info,created) VALUES(?,?,?,?,?)').run(actor, action, target || null, String(info).slice(0, 300), Date.now());
-const GIFTS = { rose: { t: '🌹 Роза', c: 5 }, heart: { t: '💖 Сердце', c: 10 }, champ: { t: '🥂 Шампанское', c: 20 }, ring: { t: '💍 Кольцо', c: 50 } };
+db.exec(`CREATE TABLE IF NOT EXISTS gifts_catalog(id TEXT PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL DEFAULT 1, image TEXT DEFAULT '', created INTEGER)`);
+const defaultGifts = [
+  ['rose','🌹 Роза',5],['heart','💖 Сердце',10],['champ','🥂 Шампанское',20],['ring','💍 Кольцо',50]
+];
+for (const [id,name,price] of defaultGifts) db.prepare('INSERT OR IGNORE INTO gifts_catalog(id,name,price,created) VALUES(?,?,?,?)').run(id,name,price,Date.now());
+const getGifts = () => Object.fromEntries(db.prepare('SELECT id,name AS t,price AS c,image FROM gifts_catalog ORDER BY created,id').all().map(g => [g.id,g]));
 // тексты вопросов и названия подарков хранятся на клиенте (русский, азербайджанский, английский); сервер знает только число вопросов
 const QN = { soft: 6, flirt: 5, kiss: 4 };
 const RANK = { user: 0, moderator: 1, admin: 2 };
@@ -65,7 +70,7 @@ const app = express();
 app.set('trust proxy', 1);
 const keepRaw = (req, res, buf) => { req.rawBody = buf; };   // исходное тело нужно для проверки подписи уведомлений об оплате
 app.use('/api/avatar', express.json({ limit: '200kb' }));   // фото приходит уменьшенным (≈256×256), поэтому лимит выше общего
-app.use(express.json({ limit: '10kb', verify: keepRaw }));
+app.use(express.json({ limit: '5mb', verify: keepRaw }));
 app.use(express.urlencoded({ extended: false, limit: '10kb', verify: keepRaw }));
 app.use(express.static(__dirname + '/public'));
 
@@ -232,7 +237,32 @@ app.post('/api/logout', (req, res) => {
 });
 const NICK_COOLDOWN = 24 * 3600 * 1000;   // ник можно менять раз в сутки (время меняется здесь)
 const nickWait = u => Math.max(0, (u.nick_at || 0) + NICK_COOLDOWN - Date.now());
-app.get('/api/me', need(), (req, res) => res.json({ user: { ...pub(req.u), birth: req.u.birth || '', nick_wait: nickWait(req.u) }, gifts: GIFTS }));
+app.get('/api/me', need(), (req, res) => res.json({ user: { ...pub(req.u), birth: req.u.birth || '', nick_wait: nickWait(req.u) }, gifts: getGifts() }));
+// Управление каталогом подарков доступно только администратору.
+app.get('/api/admin/gifts', need('admin'), (req, res) => res.json(Object.entries(getGifts()).map(([id,g]) => ({id,...g}))));
+app.post('/api/admin/gifts', need('admin'), (req, res) => {
+  const name=String(req.body.name||'').trim().slice(0,60), price=Number(req.body.price), image=String(req.body.image||'');
+  if (!name) return res.status(400).json({error:'Укажите название подарка'});
+  if (!Number.isSafeInteger(price)||price<1||price>1000000) return res.status(400).json({error:'Цена должна быть от 1 до 1000000 жетонов'});
+  if (image && (!/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)||image.length>3500000)) return res.status(400).json({error:'Файл должен быть изображением до 2,5 МБ'});
+  const id='gift_'+crypto.randomBytes(8).toString('hex');
+  db.prepare('INSERT INTO gifts_catalog(id,name,price,image,created) VALUES(?,?,?,?,?)').run(id,name,price,image,Date.now());
+  logAct(req.u.id,'gift-add',null,name+' · '+price);
+  res.json({ok:true,id});
+});
+app.post('/api/admin/gifts/update', need('admin'), (req, res) => {
+  const id=String(req.body.id||''), price=Number(req.body.price);
+  if (!Number.isSafeInteger(price)||price<1||price>1000000) return res.status(400).json({error:'Цена должна быть от 1 до 1000000 жетонов'});
+  const r=db.prepare('UPDATE gifts_catalog SET price=? WHERE id=?').run(price,id);
+  if (!r.changes) return res.status(404).json({error:'Подарок не найден'});
+  logAct(req.u.id,'gift-price',null,id+' · '+price); res.json({ok:true});
+});
+app.delete('/api/admin/gifts/:id', need('admin'), (req, res) => {
+  const id=String(req.params.id||'');
+  const r=db.prepare('DELETE FROM gifts_catalog WHERE id=?').run(id);
+  if (!r.changes) return res.status(404).json({error:'Подарок не найден'});
+  logAct(req.u.id,'gift-delete',null,id); res.json({ok:true});
+});
 app.post('/api/report', need(), (req, res) => {
   const { target, text } = req.body || {};
   if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(target)) return res.status(400).json({ error: 'Игрок не найден' });
@@ -578,7 +608,7 @@ wss.on('connection', (ws, req) => {
       if (r.turn !== cur.id || Date.now() < r.lock) return;
       const p = ppl(r), i = p.findIndex(x => x.id === cur.id); r.turn = p[(i + 1) % p.length].id; r.last = null; state(r);
     } else if (m.t === 'gift') {
-      const g = has(GIFTS, m.gift) ? GIFTS[m.gift] : null, to = ppl(r).find(x => x.id === m.to);
+      const g = db.prepare('SELECT id,name AS t,price AS c FROM gifts_catalog WHERE id=?').get(String(m.gift||'')), to = ppl(r).find(x => x.id === m.to);
       if (!g || !to || to.id === cur.id) return;
       const ok = db.prepare('UPDATE users SET coins=coins-? WHERE id=? AND coins>=?').run(g.c, cur.id, g.c).changes;
       if (!ok) return send(ws, { t: 'err', m: 'Не хватает монет' });
