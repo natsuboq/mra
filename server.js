@@ -1,8 +1,16 @@
 const express = require('express'), http = require('http'), crypto = require('crypto');
 const provider = require('./m10'), mail = require('./mail');
 const Database = require('better-sqlite3'), bcrypt = require('bcryptjs'), { WebSocketServer } = require('ws');
+const fs = require('fs'), path = require('path');
 const PORT = process.env.PORT || 3000, PROD = process.env.NODE_ENV === 'production';
-const db = new Database(process.env.DB_FILE || 'data.db');
+// На Render постоянный диск обычно подключается к /var/data. Без него SQLite
+// лежит в файловой системе деплоя, которая может очищаться при новом деплое.
+const DATA_DIR = process.env.DATA_DIR || (process.env.RENDER ? '/var/data' : __dirname);
+const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'data.db');
+fs.mkdirSync(path.dirname(path.resolve(DB_FILE)), { recursive: true });
+const db = new Database(DB_FILE);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, name TEXT, pass TEXT, role TEXT DEFAULT 'user', coins INTEGER DEFAULT 50, banned INTEGER DEFAULT 0, city TEXT DEFAULT '', about TEXT DEFAULT '', created INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER);
@@ -60,7 +68,9 @@ if (!process.env.ADMIN_PASSWORD && PROD) console.warn('ВНИМАНИЕ: исп�
     db.prepare("INSERT INTO users(email,name,nkey,pass,role,coins,created) VALUES(?,?,?,?,'admin',1000,?)").run(em, nm, nk(nm), h, Date.now());
   }
 }
-console.log('База данных: ' + require('path').resolve(process.env.DB_FILE || 'data.db'));
+console.log('База данных: ' + path.resolve(DB_FILE));
+console.log('Каталог постоянных данных: ' + path.resolve(path.dirname(DB_FILE)));
+if (process.env.RENDER && !process.env.DB_FILE && !process.env.DATA_DIR) console.log('Проверьте, что Persistent Disk Render подключён к /var/data.');
 
 // одна ошибка в запросе не должна останавливать весь сайт
 process.on('unhandledRejection', e => console.error('Необработанная ошибка:', e));
